@@ -130,8 +130,8 @@ gitnexus detect-changes --scope staged --repo .   # 커밋 전 영향받는 실�
 | backend-postgres | PostgreSQL 16 서비스 컨테이너에 마이그레이션 적용, postgres 테스트, 롤백 준비 데이터 투입 후 downgrade·재upgrade, 실제 DB로 앱을 띄워 `/api/health/ready`·`/live` 200 확인, `alembic check` |
 | frontend-quality | `npm ci`, lint, Vitest, build |
 
-- `alembic check`에는 `continue-on-error: true`가 붙어 있다. 마이그레이션이 모델 코드보다 먼저 반영된 구간이라 이 단계는 모델과 스키마의 차이를 보고하며 실패한다. 실패 표시는 남고 잡은 통과한다. 모델 코드가 반영돼 이 단계가 통과하기 시작하면 `continue-on-error` 줄을 지운다.
-- 처음 켜기 전에 backend-postgres 잡을 같은 PostgreSQL 16 조건으로 로컬에서 재현했다. 마이그레이션, postgres 테스트, 롤백 왕복은 통과했고 `alembic check`만 예상대로 실패했다. 모델 코드까지 얹은 상태에서는 `alembic check`도 통과했다.
+- `alembic check`는 모델과 마이그레이션이 어긋나면 잡을 실패시킨다. 마이그레이션이 모델 코드보다 먼저 반영된 구간에서는 `continue-on-error: true`로 실패를 허용했고, 모델 코드가 반영된 뒤인 2026-12-22에 그 줄을 지웠다. 같은 날 로컬 PostgreSQL 16 컨테이너에서 HEAD(4a0e1c7)로 `alembic upgrade head` 뒤 `alembic check`가 "No new upgrade operations detected"로 통과했다.
+- 처음 켜기 전에 backend-postgres 잡을 같은 PostgreSQL 16 조건으로 로컬에서 재현했다. 마이그레이션, postgres 테스트, 롤백 왕복은 통과했고 `alembic check`만 당시에는 예상대로 실패했다.
 - 앱 기동 단계는 `verify.py`의 `create_app()` 확인이 DB 없이 앱 객체만 만든다는 빈틈을 메운다. 단위 테스트의 대역이 각각 통과해도 실제 DB에 붙은 서버가 뜬다는 증명은 아니기 때문이다. CI에는 거래소·LLM 키가 없어 비공개 API나 유료 LLM이 호출될 수 없고, 스케줄러 작업은 정해진 시각에만 돌아 기동 직후에는 실행되지 않는다. 2026-10-02 로컬 재현: 같은 조건의 PostgreSQL 16에서 ready·live 200으로 통과했고, DB를 내리면 기동 실패로 단계가 실패했다.
 - CI는 설치 시점의 최신 라이브러리를 받는다. 로컬 venv와 버전이 달라 생기는 실패는 CI가 먼저 알려 준다. lock 파일 도입은 별도 과제다. 2026-09-23 첫 실행에서 ruff 0.16이 기본 규칙을 넓혀 로컬(0.15)에서 통과한 코드가 354건으로 실패했다. `pyproject.toml`에 규칙(`E4`, `E7`, `E9`, `F`)을 명시해 버전과 관계없이 같은 규칙으로 검사한다.
 - actions는 Node 24 기반 v7(`checkout`, `setup-python`, `setup-node`)을 쓴다.
