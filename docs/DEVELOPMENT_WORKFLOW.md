@@ -154,6 +154,8 @@ Codex도 같은 `AGENTS.md`·역할 본문·스킬을 쓴다. 아래는 Claude C
 
 2026-09-23 결과: lead `gpt-6-sol`/xhigh, scout `gpt-6-luna`/low, backend·frontend `gpt-5.6-terra`/high, qa `gpt-6-sol`/high, reviewer `gpt-6-sol`/xhigh로 설정과 모두 일치했다. Codex는 effort도 기록에 남는다. 도구 호출 없이 scout에게 `AGENTS.md` §4 첫 항목을 인용하게 했더니 원문 그대로 인용해, Codex 하위 에이전트에도 `AGENTS.md`가 적재됨을 확인했다.
 
+**실측 버전.** 위 실측과 이 절의 샌드박스·`.env` 차단 항목은 Codex 0.156.0 기준이다. 2026-12-22 Codex 0.177.4에서는 모델을 부르지 않는 `codex debug prompt-input`만 다시 돌렸다. `AGENTS.md` 적재, 링크를 거친 스킬 11종, `workspace-write` 샌드박스가 나왔고, 사용자 설정에 `c:\...` 형식 신뢰 키가 있음을 확인했다. 실행 모델·effort, 하위 에이전트의 샌드박스 상속, 권한 프로필의 읽기 거부는 0.177.4에서 다시 재지 않았다. 이 세 가지에 기대는 변경을 하기 전에 위 절차로 다시 잰다.
+
 ## 10. 변경 이력
 
 날짜순으로 적는다. 버전 번호는 두지 않는다.
