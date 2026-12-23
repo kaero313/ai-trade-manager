@@ -154,17 +154,17 @@ Codex도 같은 `AGENTS.md`·역할 본문·스킬을 쓴다. 아래는 Claude C
 
 ## 10. 변경 이력
 
-`harness/agents.toml`의 `harness_version`이 버전 원본이다.
+날짜순으로 적는다. 버전 번호는 두지 않는다.
 
-| 버전 | 날짜 | 내용 |
-|---|---|---|
-| 1.0 | 2026-09-14 | 하네스 도입: `AGENTS.md` 규칙 재작성, `CLAUDE.md`, 권한 설정, 역할 4종과 생성기, 절차 스킬 5종, `verify.py` |
-| 1.0 | 2026-09-15 | 검증 보강: `.gitattributes`(LF 고정), `tests/conftest.py` 격리, `verify.py` JUnit 기록·워킹트리 변경 감지, pytest 기본 옵션, 하네스 자체 테스트 |
-| 1.0 | 2026-09-16 | 역할 파일에서 `AGENTS.md` 전문 복사 제거(안내로 대체, 해시는 역할 원본 기준), `[display.models]`와 역할 표 drift 테스트, 프론트 테스트 0건·실패 기록을 실패로 처리, 화면 품질은 사람이 판정한다는 규칙 |
-| 1.0 | 2026-09-16 | GitNexus 1.6.12 도입: `.gitnexusrc`로 규칙 파일 자동 주입 차단, `.mcp.json` MCP 서버, 스킬 6종과 라이선스 표기, `AGENTS.md` §6 사용 규칙(편집 전 impact, 커밋 전 detect-changes, 그래프와 텍스트 검색 교차 확인) |
-| 1.0 | 2026-09-23 | CI 도입(세 잡, `alembic check` 실패 허용), GitNexus 재인덱싱 기준을 파일 수정 여부로 정정, 서브에이전트의 `AGENTS.md` 적재 실측 |
-| 1.0 | 2026-09-23 | 모델 재배정: lead·backend·frontend·reviewer를 Opus 5.5로(lead·reviewer xhigh, backend·frontend high), scout는 Sonnet 5 / low 유지. lead 모델을 `.claude/settings.json`에 고정. 역할별 실제 실행으로 모델 ID 확인 절차 추가 |
-| 1.0 | 2026-09-23 | 위임 기준(lead 직접 처리와 backend·frontend·scout 위임의 경계)과 qa 역할 추가: 실주문·청산·거래 모드·인증 변경은 qa가 계약 기준 독립 테스트를 쓰고 reviewer가 그 테스트와 diff를 함께 검토 |
-| 1.0 | 2026-09-23 | Codex 병행: `agents.toml`에 `codex_model`과 `[lead]`, render가 `.codex/agents/*.toml`·`.codex/config.toml`(MCP는 `.mcp.json`에서) 생성, `.agents/skills` 링크, 실제 실행으로 여섯 역할의 모델·effort 확인, 하위 에이전트 샌드박스 상속과 신뢰 키 형식 문제 기록 |
-| 1.0 | 2026-10-02 | CI에 실제 PostgreSQL 앱 기동 확인 추가, actions v7, reviewer 관리자 인증 점검 항목, 커밋 본문 형식(이유·변경·검증·제약) |
-| 1.0 | 2026-10-02 | 하네스 적합성 점검 정리: `CLAUDE.md`·`surgical-patch`에 빠진 qa 단계 보완, frontend 역할 설명을 실제 테스트(Vitest)에 맞춤, `.env.prod`를 읽기 금지·Read 차단·검증 스냅샷 제외에 추가, 쓰지 않는 스킬 시험 문서 5개와 하네스 이전의 프롬프트 템플릿 삭제, 스킬 안의 없는 스킬 이름 참조 정리 |
+| 날짜 | 내용 |
+|---|---|
+| 2026-09-14 | 하네스 도입: `AGENTS.md` 규칙 재작성, `CLAUDE.md`, 권한 설정, 역할 4종과 생성기, 절차 스킬 5종, `verify.py` |
+| 2026-09-15 | 검증 보강: `.gitattributes`(LF 고정), `tests/conftest.py` 격리, `verify.py` JUnit 기록·워킹트리 변경 감지, pytest 기본 옵션, 하네스 자체 테스트 |
+| 2026-09-16 | 역할 파일에서 `AGENTS.md` 전문 복사 제거(안내로 대체, 해시는 역할 원본 기준), `[display.models]`와 역할 표 drift 테스트, 프론트 테스트 0건·실패 기록을 실패로 처리, 화면 품질은 사람이 판정한다는 규칙 |
+| 2026-09-16 | GitNexus 1.6.12 도입: `.gitnexusrc`로 규칙 파일 자동 주입 차단, `.mcp.json` MCP 서버, 스킬 6종과 라이선스 표기, `AGENTS.md` §6 사용 규칙(편집 전 impact, 커밋 전 detect-changes, 그래프와 텍스트 검색 교차 확인) |
+| 2026-09-23 | CI 도입(세 잡, `alembic check` 실패 허용), GitNexus 재인덱싱 기준을 파일 수정 여부로 정정, 서브에이전트의 `AGENTS.md` 적재 실측 |
+| 2026-09-23 | 모델 재배정: lead·backend·frontend·reviewer를 Opus 5.5로(lead·reviewer xhigh, backend·frontend high), scout는 Sonnet 5 / low 유지. lead 모델을 `.claude/settings.json`에 고정. 역할별 실제 실행으로 모델 ID 확인 절차 추가 |
+| 2026-09-23 | 위임 기준(lead 직접 처리와 backend·frontend·scout 위임의 경계)과 qa 역할 추가: 실주문·청산·거래 모드·인증 변경은 qa가 계약 기준 독립 테스트를 쓰고 reviewer가 그 테스트와 diff를 함께 검토 |
+| 2026-09-23 | Codex 병행: `agents.toml`에 `codex_model`과 `[lead]`, render가 `.codex/agents/*.toml`·`.codex/config.toml`(MCP는 `.mcp.json`에서) 생성, `.agents/skills` 링크, 실제 실행으로 여섯 역할의 모델·effort 확인, 하위 에이전트 샌드박스 상속과 신뢰 키 형식 문제 기록 |
+| 2026-10-02 | CI에 실제 PostgreSQL 앱 기동 확인 추가, actions v7, reviewer 관리자 인증 점검 항목, 커밋 본문 형식(이유·변경·검증·제약) |
+| 2026-10-02 | 하네스 적합성 점검 정리: `CLAUDE.md`·`surgical-patch`에 빠진 qa 단계 보완, frontend 역할 설명을 실제 테스트(Vitest)에 맞춤, `.env.prod`를 읽기 금지·Read 차단·검증 스냅샷 제외에 추가, 쓰지 않는 스킬 시험 문서 5개와 하네스 이전의 프롬프트 템플릿 삭제, 스킬 안의 없는 스킬 이름 참조 정리 |

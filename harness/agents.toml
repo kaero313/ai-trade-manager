@@ -1,8 +1,8 @@
 # 역할·모델·effort·허용 경로의 원본. 생성물 .claude/agents/*.md, .codex/agents/*.toml,
 # .codex/config.toml은 직접 편집하지 않는다.
 # 갱신: ./.venv/Scripts/python.exe scripts/harness.py render
+# 변경 이력은 docs/DEVELOPMENT_WORKFLOW.md §10에 날짜로 적는다.
 schema_version = 1
-harness_version = "1.0"  # 변경 이력은 docs/DEVELOPMENT_WORKFLOW.md §10
 
 [policy]
 lead = "starting_session"
