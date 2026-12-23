@@ -54,6 +54,8 @@ claude -p --agent <역할> --output-format stream-json --verbose --no-session-pe
 2026-09-23 모델 재배정 뒤 다섯 역할 모두 확인했다. lead·backend·frontend·reviewer는 `claude-opus-5-5`, scout는 `claude-sonnet-5`로 실행됐다. effort는 실행 기록에 나오지 않아 관측하지 못했다(unknown). lead는 사용자 기본 모델도 Opus 5.5라서, 이 확인만으로 프로젝트 설정이 적용됐는지까지 구분되지는 않는다.
 같은 날 추가한 qa도 `claude-opus-5-5`로 실행됐다. Codex 쪽 확인 방법과 결과는 §9에 있다.
 
+2026-12-22 Claude Code 2.1.337에서 같은 명령으로 다시 확인했다. lead·reviewer는 `claude-opus-5-5`, scout는 `claude-sonnet-5`로 실행됐다. backend·frontend·qa는 reviewer와 같은 모델 ID라 실행하지 않았고 effort는 여전히 unknown이다. 이 확인은 `claude -p` 실행 기준이다. 같은 날 실행 도구에서 연 대화형 세션은 세션 정보에 Fable 5.2로 표시됐고 원인은 확인하지 않았다. 지금 열린 세션의 lead 모델은 따로 본다.
+
 ## 3. 스킬
 
 | 스킬 | 언제 | 출처 |
