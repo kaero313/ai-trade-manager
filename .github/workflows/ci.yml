@@ -315,12 +315,9 @@ jobs:
           wait "$pid" 2>/dev/null || true
           echo; cat uvicorn.log
           test -n "$ready"
-      # 마이그레이션이 모델 코드보다 먼저 반영된 구간이라 이 단계는 모델과 스키마의 차이를
-      # 보고하며 실패한다. 실패 표시는 남기고 잡은 통과시킨다.
-      # 모델 코드가 반영돼 이 단계가 통과하기 시작하면 continue-on-error 줄을 지운다.
-      - name: alembic check (모델 코드 반영 전까지 실패 허용)
+      # 모델과 마이그레이션이 어긋나면(모델만 바꾸고 마이그레이션을 빠뜨린 경우) 여기서 실패한다.
+      - name: alembic check
         run: alembic check
-        continue-on-error: true
 
   frontend-quality:
     runs-on: ubuntu-latest
