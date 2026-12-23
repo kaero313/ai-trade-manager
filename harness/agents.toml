@@ -6,7 +6,8 @@ schema_version = 1
 
 [policy]
 lead = "starting_session"
-model_unavailable = "stop_and_report"
+model_unavailable = "stop_and_report"  # 역할에 적용한다
+lead_model_differs = "report_and_continue"  # [lead]는 기본값이고 세션을 연 사람이 바꿀 수 있다
 git_push = "explicit_request_only"
 live_broker_calls = "explicit_request_only"
 
