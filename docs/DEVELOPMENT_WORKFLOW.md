@@ -32,7 +32,7 @@ Claude Code와 Codex로 개발할 때 쓰는 하네스의 사용법이다. 공�
 | qa | claude-opus-5-5 | gpt-6-sol | high | `tests/` | + Edit, Write, Bash |
 | reviewer | claude-opus-5-5 | gpt-6-sol | xhigh | 없음 | Read, Glob, Grep |
 
-lead는 대화형 세션 자신이고, 모델은 `agents.toml`의 `[lead]`(claude-opus-5-5 / gpt-6-sol, xhigh)다. Codex는 render가 이 값으로 `.codex/config.toml`을 만들고, Claude Code는 권한 설정과 한 파일인 `.claude/settings.json`의 `model`·`effortLevel`을 손으로 맞춘다. 두 값이 `[lead]`와 어긋나면 테스트가 실패한다. 역할을 바꾸려면 `harness/agents.toml`이나 `harness/roles/<role>.md`를 고치고 render를 돌린다. 이 표와 `AGENTS.md` §3, `README.md` "하네스 엔지니어링" 표는 `tests/test_harness_scripts.py`가 `agents.toml`과 대조하므로, 모델·effort·쓰기 경로를 바꾸면 네 곳을 함께 고쳐야 테스트가 통과한다. 새 모델을 쓰면 `agents.toml`의 `[display.models]`에 표기명도 추가한다.
+lead는 대화형 세션 자신이고, 모델은 `agents.toml`의 `[lead]`(claude-opus-5-5 / gpt-6-sol, xhigh)다. Codex는 render가 이 값으로 `.codex/config.toml`을 만들고, Claude Code는 권한 설정과 한 파일인 `.claude/settings.json`의 `model`·`effortLevel`을 손으로 맞춘다. 두 값이 `[lead]`와 어긋나면 테스트가 실패한다. `[lead]`는 기본값이다. 세션을 연 사람이 다른 모델을 고르면 그 모델이 lead가 되고, lead는 관측한 모델을 한 번 보고한 뒤 진행한다. 멈추고 보고하는 규칙은 역할에만 적용한다. 역할을 바꾸려면 `harness/agents.toml`이나 `harness/roles/<role>.md`를 고치고 render를 돌린다. 이 표와 `AGENTS.md` §3, `README.md` "하네스 엔지니어링" 표는 `tests/test_harness_scripts.py`가 `agents.toml`과 대조하므로, 모델·effort·쓰기 경로를 바꾸면 네 곳을 함께 고쳐야 테스트가 통과한다. 새 모델을 쓰면 `agents.toml`의 `[display.models]`에 표기명도 추가한다.
 
 역할 파일에는 `AGENTS.md` 전문을 복사하지 않고 "먼저 읽는다"는 안내만 넣는다. Claude Code는 `CLAUDE.md`로, Codex는 저장소 루트 지시 파일로 `AGENTS.md`를 이미 불러오기 때문이다. 역할 해시도 역할 원본만으로 계산하므로 `AGENTS.md`만 고쳤을 때는 render가 필요 없다. `.codex/config.toml`의 MCP 서버는 `.mcp.json`에서 옮겨 오므로 `.mcp.json`을 고쳤을 때는 render가 필요하다.
 
