@@ -172,3 +172,4 @@ Codex도 같은 `AGENTS.md`·역할 본문·스킬을 쓴다. 아래는 Claude C
 | 2026-09-23 | Codex 병행: `agents.toml`에 `codex_model`과 `[lead]`, render가 `.codex/agents/*.toml`·`.codex/config.toml`(MCP는 `.mcp.json`에서) 생성, `.agents/skills` 링크, 실제 실행으로 여섯 역할의 모델·effort 확인, 하위 에이전트 샌드박스 상속과 신뢰 키 형식 문제 기록 |
 | 2026-10-02 | CI에 실제 PostgreSQL 앱 기동 확인 추가, actions v7, reviewer 관리자 인증 점검 항목, 커밋 본문 형식(이유·변경·검증·제약) |
 | 2026-10-02 | 하네스 적합성 점검 정리: `CLAUDE.md`·`surgical-patch`에 빠진 qa 단계 보완, frontend 역할 설명을 실제 테스트(Vitest)에 맞춤, `.env.prod`를 읽기 금지·Read 차단·검증 스냅샷 제외에 추가, 쓰지 않는 스킬 시험 문서 5개와 하네스 이전의 프롬프트 템플릿 삭제, 스킬 안의 없는 스킬 이름 참조 정리 |
+| 2026-12-22 | 하네스 점검 정리: `alembic check`의 `continue-on-error` 제거(로컬 PostgreSQL 16에서 통과 확인), scout 역할의 미커밋 전제 문구 정정, Claude Code 2.1.337·Codex 0.177.4 재확인 범위 기록, 값이 바뀐 적 없는 `harness_version` 삭제, lead 모델은 기본값이며 다르면 보고만 하고 진행한다는 규칙 명시(역할은 종전대로 중단·보고) |
