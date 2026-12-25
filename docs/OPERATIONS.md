@@ -480,6 +480,13 @@ Content-Type: application/json
 `NO_ASSETS`로 낮추지 않고 operation 오류로 남겨 재조회합니다. Upbit 취소·조회 중 인증·권한·418이
 발생하면 퓨즈 OFF와 `BLOCK_ALL`을 적용하고 operation은 실패 종결합니다.
 
+worker는 claim 직후, 각 phase 직후, 매도 POST마다 operation 생성 뒤의 인증 실패 차단 event와
+rollout 퓨즈를 확인합니다. 매도 제출이나 체결 조회, 다른 경로에서 난 인증 실패도 진행 중인
+operation을 `FAILED`(`UPBIT_AUTH_FAILURE`)로 종결하며, 퓨즈를 다시 켜도 그 operation은 재개되지
+않습니다. 인증 실패 기록 없이 퓨즈만 꺼져 있어도(운영자가 직접 끈 경우 포함) 진행 중인 operation은
+`FAILED`(`LIVE_ORDER_V2_DISABLED`)로 종결하고 남은 취소와 최종 검증을 수행하지 않습니다. 청산이
+끝나기 전에는 퓨즈를 끄지 않습니다.
+
 성공 판정은 다음 증거를 모두 요구합니다.
 
 - 전체 `wait/watch` 주문 0

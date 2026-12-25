@@ -8,13 +8,15 @@ from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Any, Iterable, Mapping
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 
 from app.db.liquidation_repository import LiquidationRepository
+from app.db.live_order_control_repository import CONTROL_SOURCE_AUTH_FAILURE
 from app.models.domain import (
     Asset,
     LiquidationOperation,
     LiquidationOrderCancellation,
+    LiveOrderControlEvent,
     OrderIntent,
     Position,
 )
@@ -50,6 +52,9 @@ logger = logging.getLogger(__name__)
 
 ACCOUNT_ALL_SCOPE = "ACCOUNT_ALL"
 LIQUIDATION_CONTRACT_VERSION = 2
+# 준비 차단 event의 request_id를 만드는 scope. 인증 실패 판정이 같은 id로 기준 event를 찾는다.
+# 값을 바꾸면 진행 중이던 operation의 기준 event를 찾지 못한다.
+PREPARE_BLOCK_UUID_SCOPE = "liquidation-v2-block"
 OPERATION_LEASE = timedelta(seconds=120)
 CANCELLATION_LEASE = timedelta(seconds=90)
 POSITION_EPSILON = Decimal("0.000000000001")
@@ -207,7 +212,7 @@ class LiquidationV2CoordinatorMixin:
             await db.commit()
         if lease_token is not None:
             self._operation_lease_tokens[operation_id] = lease_token
-            await self._advance_claimed_operation(operation_id)
+            await self._advance_claimed_operation_unless_fuse_tripped(operation_id)
         return await self._read_operation_response(operation_id)
 
     async def refresh_in_progress_operations(self, limit: int = 100) -> int:
@@ -226,7 +231,7 @@ class LiquidationV2CoordinatorMixin:
             operation_id, lease_token = claims[0]
             self._operation_lease_tokens[operation_id] = lease_token
             try:
-                await self._advance_claimed_operation(operation_id)
+                await self._advance_claimed_operation_unless_fuse_tripped(operation_id)
             except Exception:
                 logger.exception("전량청산 worker 처리 실패: operation_id=%s", operation_id)
             refreshed += 1
@@ -316,7 +321,7 @@ class LiquidationV2CoordinatorMixin:
                         db,
                         PrepareEmergencyLiquidationCommand(
                             request_id=self._stable_operation_uuid(
-                                "liquidation-v2-block", operation
+                                PREPARE_BLOCK_UUID_SCOPE, operation
                             ),
                             operation_id=operation.id,
                             reason_code="EMERGENCY_LIQUIDATION_PREPARE",
@@ -352,7 +357,7 @@ class LiquidationV2CoordinatorMixin:
         if operation.phase != "BLOCKING" or operation.status in TERMINAL_STATUSES:
             return
         command = PrepareEmergencyLiquidationCommand(
-            request_id=self._stable_operation_uuid("liquidation-v2-block", operation),
+            request_id=self._stable_operation_uuid(PREPARE_BLOCK_UUID_SCOPE, operation),
             operation_id=operation.id,
             reason_code="EMERGENCY_LIQUIDATION_PREPARE",
             reason_text="계정 전체 주문을 취소하고 잔고를 검증하기 전에 신규 실주문을 차단합니다.",
@@ -374,6 +379,82 @@ class LiquidationV2CoordinatorMixin:
             )
             raise
         await self._transition_phase(operation.id, "DISCOVERING_ORDERS")
+
+    async def _advance_claimed_operation_unless_fuse_tripped(self, operation_id: int) -> None:
+        # claim 직후 다른 경로가 퓨즈를 껐는지 먼저 본다. 꺼졌으면 취소·조회·매도 없이 종결한다.
+        try:
+            tripped = await self._fail_if_auth_fuse_tripped(operation_id)
+        except LiquidationLeaseLostError:
+            tripped = True
+        except Exception as exc:
+            logger.exception("청산 퓨즈 확인 실패: operation_id=%s", operation_id)
+            await self._record_transient_error(operation_id, exc)
+            tripped = True
+        if tripped:
+            self._operation_lease_tokens.pop(operation_id, None)
+            return
+        await self._advance_claimed_operation(operation_id)
+
+    async def _fail_if_auth_fuse_tripped(self, operation_id: int) -> bool:
+        """operation 생성 뒤 인증 실패 차단이 있었으면 실패 종결하고 True를 돌려준다.
+
+        주문 서비스는 인증 실패를 반환값이 아니라 rollout OFF와 AUTH_FAILURE 제어 event로만 남긴다.
+        시각 대신 이 operation의 준비 차단 event id와 비교해 DB 시계와 앱 시계를 섞지 않는다.
+        준비 차단은 rollout ON을 요구하므로 지금 rollout이 OFF면 생성 뒤에 꺼진 것이다.
+        차단 서비스 실패 fallback이나 같은 세대 request 재생처럼 event가 새로 남지 않아도 잡힌다.
+        """
+        async with self._session_factory() as db:
+            operation = await self._liquidation_repository.get_operation(db, operation_id)
+            if operation is None or operation.status in TERMINAL_STATUSES:
+                await db.commit()
+                return False
+            rollout_enabled = await self._control_repository.get_rollout_flag(db)
+            baseline = await self._control_repository.get_event(
+                db, self._stable_operation_uuid(PREPARE_BLOCK_UUID_SCOPE, operation)
+            )
+            # 준비 event가 없으면 비교 기준이 없으므로 과거 인증 실패도 차단 근거로 본다.
+            auth_failure_recorded = bool(
+                await db.scalar(
+                    select(
+                        exists().where(
+                            LiveOrderControlEvent.source == CONTROL_SOURCE_AUTH_FAILURE,
+                            LiveOrderControlEvent.id > (baseline.id if baseline else 0),
+                        )
+                    )
+                )
+            )
+            await db.commit()
+        if rollout_enabled and not auth_failure_recorded:
+            return False
+        if auth_failure_recorded:
+            error_code = "UPBIT_AUTH_FAILURE"
+            error_message = "청산 진행 중 Upbit 인증 실패 차단이 기록되어 작업을 실패 종결합니다."
+        else:
+            error_code = "LIVE_ORDER_V2_DISABLED"
+            error_message = "청산 진행 중 실주문 rollout 퓨즈가 꺼져 작업을 실패 종결합니다."
+        logger.critical(
+            "전량청산 인증 실패 차단 감지: operation_id=%s code=%s", operation_id, error_code
+        )
+        token = self._operation_lease_tokens.get(operation_id)
+        if token is not None and operation.lease_until != token:
+            # phase가 재예약하며 lease를 내려놓았으면 종결하려고 다시 잡는다.
+            # 다른 worker가 유효한 lease를 쥐고 있으면 그 worker의 claim 직후 확인에 맡긴다.
+            async with self._session_factory() as db:
+                token = await self._liquidation_repository.claim_operation(
+                    db, operation_id, now=utcnow(), lease_for=OPERATION_LEASE
+                )
+                await db.commit()
+            if token is None:
+                return False
+            self._operation_lease_tokens[operation_id] = token
+        await self._terminate_operation(
+            operation_id,
+            status="FAILED",
+            verification_status="ERROR",
+            error_code=error_code,
+            error_message=error_message,
+        )
+        return True
 
     async def _advance_claimed_operation(self, operation_id: int) -> None:
         try:
@@ -398,6 +479,9 @@ class LiquidationV2CoordinatorMixin:
                             f"지원하지 않는 청산 phase입니다: {operation.phase}"
                         )
                     should_continue = await handler(operation)
+                    # 주문 서비스의 조회·POST는 인증 실패를 예외 없이 퓨즈 차단으로만 남긴다.
+                    if await self._fail_if_auth_fuse_tripped(operation_id):
+                        return
                     if not should_continue:
                         return
             except LiquidationLeaseLostError:
@@ -896,6 +980,9 @@ class LiquidationV2CoordinatorMixin:
                     "result_code": "ORDER_FAILED",
                 }
             await self._merge_result_item(operation.id, market, update)
+            # POST 인증 거부는 REJECTED 결과와 퓨즈 차단으로만 돌아온다. 남은 대상에 POST하지 않는다.
+            if await self._fail_if_auth_fuse_tripped(operation.id):
+                return False
         await self._transition_phase(operation.id, "WAITING_FILLS")
         return True
 
