@@ -148,6 +148,10 @@ def test_live_sell_unknown_returns_result_without_success_notification(monkeypat
     async def fail_history_recording(**_kwargs) -> bool:
         raise AssertionError("미확정 주문에서 체결 이력을 기록하면 안 됩니다")
 
+    async def load_holdings(_db) -> dict[str, tuple[float, float]]:
+        return {"KRW-BTC": (1.0, 8_000.0)}
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
     monkeypatch.setattr(ai_executor, "_build_live_order_execution_service", lambda: service)
     monkeypatch.setattr(ai_executor, "_send_live_order_accepted_notification", fail_notification)
     monkeypatch.setattr(ai_executor, "_record_paper_order_history", fail_history_recording)
@@ -180,6 +184,93 @@ def test_live_sell_unknown_returns_result_without_success_notification(monkeypat
     assert request.price is None
     assert request.volume == Decimal("0.5")
     assert request.ai_analysis_log_id == 8
+
+
+@pytest.mark.parametrize(
+    ("balance", "locked", "holding", "expected_volume"),
+    [
+        # 추천 비중 50%는 계좌 수량이 아니라 봇이 산 수량에 적용한다
+        (10.0, 0.0, (2.0, 8_000.0), Decimal("1")),
+        # 매도 가능한 계좌 수량이 봇 매입 수량보다 적으면 그 수량이 기준이다
+        (1.2, 5.0, (2.0, 8_000.0), Decimal("0.6")),
+        # AI SELL은 매입가를 쓰지 않으므로 매입가 기록이 비정상이어도 판다
+        (10.0, 0.0, (2.0, 0.0), Decimal("1")),
+        # 봇 몫의 매도 금액이 5,000원 미만이면 계좌 수량으로 채우지 않는다
+        (10.0, 0.0, (0.8, 8_000.0), None),
+        # 봇이 산 적이 없으면 팔지 않는다
+        (10.0, 0.0, None, None),
+        # 수량 기록이 비정상이면 팔지 않는다
+        (10.0, 0.0, (float("nan"), 8_000.0), None),
+        (10.0, 0.0, (-1.0, 8_000.0), None),
+    ],
+)
+def test_live_sell_uses_only_bot_bought_quantity(
+    monkeypatch,
+    balance: float,
+    locked: float,
+    holding: tuple[float, float] | None,
+    expected_volume: Decimal | None,
+) -> None:
+    result = _live_result("UNKNOWN", error_code="ORDER_CONFIRMATION_PENDING")
+    service = FakeLiveOrderService(result)
+
+    async def load_holdings(_db) -> dict[str, tuple[float, float]]:
+        return {} if holding is None else {"KRW-BTC": holding}
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
+    monkeypatch.setattr(ai_executor, "_build_live_order_execution_service", lambda: service)
+    item = _asset(
+        "BTC",
+        balance=balance,
+        current_price=10_000,
+        total_value=balance * 10_000,
+    ).model_copy(update={"locked": locked})
+
+    actual = asyncio.run(
+        ai_executor._execute_sell_trade(
+            db=_TransactionTrackingDb(),
+            symbol="KRW-BTC",
+            analysis=SimpleNamespace(id=8, confidence=88, recommended_weight=50),
+            portfolio=_portfolio(item),
+            trading_mode="live",
+        )
+    )
+
+    if expected_volume is None:
+        assert actual is None
+        assert service.requests == []
+    else:
+        assert actual is result
+        assert [request.volume for request in service.requests] == [expected_volume]
+
+
+@pytest.mark.parametrize("case", ["lookup_failed", "stale"])
+def test_live_sell_is_skipped_when_bot_holdings_are_not_confirmed(monkeypatch, case: str) -> None:
+    async def load_holdings(_db) -> dict[str, tuple[float, float]]:
+        if case == "lookup_failed":
+            raise RuntimeError("db down")
+        return {"KRW-BTC": (1.0, 8_000.0)}
+
+    def unexpected_service():
+        raise AssertionError("봇 보유 수량을 확정하지 못하면 주문하면 안 됩니다")
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
+    monkeypatch.setattr(ai_executor, "_build_live_order_execution_service", unexpected_service)
+    portfolio = _portfolio(
+        _asset("BTC", balance=1, current_price=10_000, total_value=10_000)
+    ).model_copy(update={"is_stale": case == "stale"})
+
+    actual = asyncio.run(
+        ai_executor._execute_sell_trade(
+            db=_TransactionTrackingDb(),
+            symbol="KRW-BTC",
+            analysis=SimpleNamespace(id=8, confidence=88, recommended_weight=50),
+            portfolio=portfolio,
+            trading_mode="live",
+        )
+    )
+
+    assert actual is None
 
 
 @pytest.mark.parametrize(
@@ -221,6 +312,10 @@ def test_hard_risk_exit_excludes_only_blocking_live_intents(
     async def get_portfolio() -> PortfolioSummary:
         return portfolio
 
+    async def load_holdings(_db) -> dict[str, tuple[float, float]]:
+        return {"KRW-BTC": (1.0, 8_000.0)}
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
     monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
     monkeypatch.setattr(ai_executor, "get_trading_mode", get_mode)
     monkeypatch.setattr(
@@ -251,6 +346,104 @@ def test_hard_risk_exit_excludes_only_blocking_live_intents(
     assert request.volume == Decimal("1")
     assert request.reason == ai_executor.ORDER_REASON_TP_SELL
     assert request.execution_policy == "GENERAL"
+
+
+@pytest.mark.parametrize(
+    ("balance", "locked", "holding", "expected_volume"),
+    [
+        # 직접 산 9개와 섞여 있어도 봇이 산 1개만 판다
+        (10.0, 0.0, (1.0, 8_000.0), Decimal("1")),
+        # 봇 매입 수량보다 계좌 수량이 적으면 계좌 수량까지만 판다
+        (0.6, 0.0, (1.0, 8_000.0), Decimal("0.6")),
+        # 일부가 다른 주문에 묶여 있으면 매도 가능한 수량까지만 판다
+        (0.7, 5.0, (1.0, 8_000.0), Decimal("0.7")),
+        # 계좌 평균가로는 손익이 0이어도 봇 매입가 기준으로 판단한다
+        (1.0, 0.0, (1.0, 12_000.0), Decimal("1")),
+        # 봇 매입가 기준으로 임계값 미도달이면 팔지 않는다
+        (10.0, 0.0, (1.0, 10_000.0), None),
+        # 봇이 산 적이 없으면 팔지 않는다
+        (10.0, 0.0, None, None),
+    ],
+)
+def test_hard_risk_exit_sells_only_bot_bought_quantity(
+    monkeypatch,
+    balance: float,
+    locked: float,
+    holding: tuple[float, float] | None,
+    expected_volume: Decimal | None,
+) -> None:
+    service = FakeLiveOrderService(_live_result("ACCEPTED"))
+    item = _asset(
+        "BTC",
+        balance=balance,
+        current_price=10_000,
+        total_value=balance * 10_000,
+    ).model_copy(update={"locked": locked})
+
+    async def load_thresholds(_db) -> tuple[float, float]:
+        return 10.0, -10.0
+
+    async def get_mode(_db) -> str:
+        return "live"
+
+    async def get_portfolio() -> PortfolioSummary:
+        return _portfolio(item)
+
+    async def load_holdings(_db) -> dict[str, tuple[float, float]]:
+        return {} if holding is None else {"KRW-BTC": holding}
+
+    monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
+    monkeypatch.setattr(ai_executor, "get_trading_mode", get_mode)
+    monkeypatch.setattr(
+        ai_executor,
+        "PortfolioService",
+        lambda _db: SimpleNamespace(get_aggregated_portfolio=get_portfolio),
+    )
+    monkeypatch.setattr(ai_executor, "_build_live_order_execution_service", lambda: service)
+
+    risk_result = asyncio.run(ai_executor.execute_hard_tp_sl_check(_TransactionTrackingDb()))
+
+    volumes = [request.volume for request in service.requests]
+    if expected_volume is None:
+        assert volumes == []
+        assert risk_result.status is ai_executor.RiskCheckStatus.HEALTHY
+    else:
+        assert volumes == [expected_volume]
+        assert risk_result.status is ai_executor.RiskCheckStatus.UNHEALTHY
+
+
+def test_hard_risk_exit_does_not_send_paper_quantity_after_mode_change(monkeypatch) -> None:
+    item = _asset(
+        "BTC", balance=4, current_price=10_000, total_value=40_000, pnl_percentage=20
+    ).model_copy(update={"broker": "PAPER"})
+
+    async def load_thresholds(_db) -> tuple[float, float]:
+        return 10.0, -10.0
+
+    async def get_mode(_db) -> str:
+        return "live"
+
+    async def get_portfolio() -> PortfolioSummary:
+        return _portfolio(item)
+
+    def unexpected_service():
+        raise AssertionError("paper 수량으로 실주문을 만들면 안 됩니다")
+
+    monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
+    monkeypatch.setattr(ai_executor, "get_trading_mode", get_mode)
+    monkeypatch.setattr(
+        ai_executor,
+        "PortfolioService",
+        lambda _db: SimpleNamespace(get_aggregated_portfolio=get_portfolio),
+    )
+    monkeypatch.setattr(ai_executor, "_build_live_order_execution_service", unexpected_service)
+
+    risk_result = asyncio.run(ai_executor.execute_hard_tp_sl_check(_TransactionTrackingDb()))
+
+    assert risk_result.status is ai_executor.RiskCheckStatus.UNKNOWN
+    assert risk_result.reasons == ("TRADING_MODE_CHANGED",)
+    assert risk_result.liquidated_symbols == frozenset()
 
 
 def test_execute_ai_trade_returns_live_order_result_to_caller(monkeypatch) -> None:

@@ -32,6 +32,8 @@ from app.services.ai.provider_router import AIProviderUnavailableError
 from app.services.bot_service import get_bot_status
 from app.services.brokers.factory import BrokerFactory
 from app.services.brokers.upbit import UpbitAPIError
+from app.services.portfolio.aggregator import BUY_FEE_MULTIPLIER
+from app.services.portfolio.aggregator import SELL_FEE_MULTIPLIER
 from app.services.portfolio.aggregator import PortfolioService
 from app.services.slack_bot import slack_bot
 from app.services.trading.paper import DEFAULT_PAPER_KRW_BALANCE
@@ -383,6 +385,95 @@ def _hard_risk_thresholds_are_valid(
     )
 
 
+async def _load_live_bot_holdings(db: AsyncSession) -> dict[str, tuple[float, float]]:
+    """종목별 (봇 보유 수량, 봇 평균 매입가). live Position에는 봇 주문의 체결만 반영된다."""
+    result = await db.execute(
+        select(Asset.symbol, Position.quantity, Position.avg_entry_price)
+        .join(Position, Position.asset_id == Asset.id)
+        .where(
+            Position.is_paper.is_(False),
+            Position.status == "open",
+            # 음수·NaN 수량도 읽어 평가에서 UNKNOWN이 되게 한다.
+            Position.quantity != 0,
+        )
+    )
+    return {
+        _normalize_symbol(symbol): (float(quantity), float(avg_entry_price))
+        for symbol, quantity, avg_entry_price in result.all()
+    }
+
+
+def _limit_item_to_bot_holding(
+    item: AssetItem,
+    bot_qty: float,
+    bot_avg_price: float,
+) -> AssetItem:
+    """실계좌 수량을 봇 보유분까지만 남기고 손익률을 봇 매입가로 다시 계산한다."""
+    if not math.isfinite(bot_qty):
+        # min()은 NaN을 걸러내지 못해 계좌 전량이 남을 수 있다. 평가에서 UNKNOWN이 되게 한다.
+        return item.model_copy(update={"balance": math.nan})
+
+    balance = min(item.balance, bot_qty)
+    locked = min(item.locked, max(bot_qty - balance, 0.0))
+    qty = balance + locked
+    invested = qty * bot_avg_price * BUY_FEE_MULTIPLIER
+    total_value = qty * item.current_price * SELL_FEE_MULTIPLIER
+    return item.model_copy(
+        update={
+            "balance": balance,
+            "locked": locked,
+            "avg_buy_price": bot_avg_price,
+            "total_value": total_value,
+            "pnl_percentage": (
+                (total_value - invested) / invested * 100.0 if invested > 0 else 0.0
+            ),
+        }
+    )
+
+
+async def _limit_portfolio_to_bot_holdings(
+    db: AsyncSession,
+    portfolio: PortfolioSummary,
+) -> PortfolioSummary:
+    """실계좌에서 봇이 산 수량만 하드 TP/SL과 AI SELL 대상으로 남긴다. paper 항목은 그대로 둔다."""
+    if portfolio.error is not None or portfolio.is_stale:
+        return portfolio
+    if all(item.broker == PAPER_BROKER_NAME for item in portfolio.items):
+        return portfolio
+
+    try:
+        holdings = await _load_live_bot_holdings(db)
+    except Exception as exc:
+        logger.error("봇 보유 수량 조회 실패: %s", exc, exc_info=True)
+        return portfolio.model_copy(update={"error": "BOT_HOLDINGS_LOOKUP_FAILED"})
+
+    items: list[AssetItem] = []
+    account_quantities: dict[str, float] = {}
+    for item in portfolio.items:
+        currency = _normalize_symbol(item.currency)
+        if item.broker == PAPER_BROKER_NAME or currency in {"", "KRW"}:
+            items.append(item)
+            continue
+
+        symbol = f"KRW-{currency}"
+        account_quantities[symbol] = item.balance + item.locked
+        if symbol in holdings:
+            items.append(_limit_item_to_bot_holding(item, *holdings[symbol]))
+
+    for symbol, (bot_qty, _) in holdings.items():
+        # 직접 매도했거나 티커가 바뀐 경우다. 없는 만큼은 봇이 팔지 못하므로 운영자에게 남긴다.
+        account_qty = account_quantities.get(symbol, 0.0)
+        if account_qty < bot_qty and _fmt_number(account_qty) != _fmt_number(bot_qty):
+            logger.warning(
+                "봇 보유 기록보다 실계좌 수량이 적어 계좌 수량까지만 매도 대상으로 봅니다: symbol=%s bot=%s account=%s",
+                symbol,
+                _fmt_number(bot_qty),
+                _fmt_number(account_qty),
+            )
+
+    return portfolio.model_copy(update={"items": items})
+
+
 def _assess_hard_tp_sl_portfolio(
     portfolio: PortfolioSummary,
     *,
@@ -521,7 +612,7 @@ async def evaluate_new_buy_risk_health(db: AsyncSession) -> RiskCheckResult:
         )
 
     return _assess_hard_tp_sl_portfolio(
-        portfolio,
+        await _limit_portfolio_to_bot_holdings(db, portfolio),
         hard_take_profit_pct=hard_take_profit_pct,
         hard_stop_loss_pct=hard_stop_loss_pct,
     ).result
@@ -841,7 +932,7 @@ async def execute_hard_tp_sl_check(db: AsyncSession) -> RiskCheckResult:
         )
 
     assessment = _assess_hard_tp_sl_portfolio(
-        portfolio,
+        await _limit_portfolio_to_bot_holdings(db, portfolio),
         hard_take_profit_pct=hard_take_profit_pct,
         hard_stop_loss_pct=hard_stop_loss_pct,
     )
@@ -854,6 +945,15 @@ async def execute_hard_tp_sl_check(db: AsyncSession) -> RiskCheckResult:
         return assessment.result
 
     trading_mode = await get_trading_mode(db)
+    if trading_mode != "paper" and any(
+        trigger.item.broker == PAPER_BROKER_NAME for trigger in assessment.triggers
+    ):
+        logger.warning("하드 TP/SL 중단: paper 잔고를 읽은 뒤 거래 모드가 바뀌었습니다.")
+        return RiskCheckResult(
+            status=RiskCheckStatus.UNKNOWN,
+            affected_symbols=assessment.result.affected_symbols,
+            reasons=("TRADING_MODE_CHANGED",),
+        )
     live_order_service = (
         _build_live_order_execution_service() if trading_mode == "live" else None
     )
@@ -1686,12 +1786,29 @@ async def _execute_sell_trade(
     portfolio: PortfolioSummary,
     trading_mode: str,
 ) -> LiveOrderResult | None:
+    if trading_mode != "paper":
+        # 직접 산 코인을 팔지 않도록 봇이 산 수량만 매도 기준으로 삼는다.
+        portfolio = await _limit_portfolio_to_bot_holdings(db, portfolio)
+        if portfolio.error is not None or portfolio.is_stale:
+            logger.warning(
+                "AI 매도 스킵: 봇 보유 수량을 확정할 수 없습니다. symbol=%s error=%s",
+                symbol,
+                portfolio.error,
+            )
+            return
+        if any(item.broker == PAPER_BROKER_NAME for item in portfolio.items):
+            logger.warning(
+                "AI 매도 스킵: paper 잔고를 읽은 뒤 거래 모드가 바뀌었습니다. symbol=%s", symbol
+            )
+            return
+
     target_currency = _extract_target_currency(symbol)
     coin_item = _find_portfolio_item(portfolio, target_currency)
     available_qty = _available_amount(coin_item)
 
-    if available_qty <= 0:
-        logger.info("AI 매도 스킵: 매도 가능한 코인 잔고가 없습니다. symbol=%s", symbol)
+    # NaN은 <= 0 비교를 통과하므로 따로 막는다.
+    if not math.isfinite(available_qty) or available_qty <= 0:
+        logger.info("AI 매도 스킵: 매도 가능한 보유 수량이 없습니다. symbol=%s", symbol)
         return
 
     sell_volume = min(

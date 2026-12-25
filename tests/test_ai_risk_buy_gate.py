@@ -8,9 +8,22 @@ from app.schemas.portfolio import AssetItem, PortfolioSummary
 from app.services.trading import ai_executor
 
 
+@pytest.fixture(autouse=True)
+def bot_holdings(monkeypatch) -> dict[str, tuple[float, float]]:
+    """봇 보유 기록 대역: 종목별 (수량, 평균 매입가). 테스트가 필요한 값으로 바꾼다."""
+    holdings: dict[str, tuple[float, float]] = {"KRW-BTC": (1.0, 10_000.0)}
+
+    async def load_holdings(_db: object) -> dict[str, tuple[float, float]]:
+        return holdings
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", load_holdings)
+    return holdings
+
+
 def _asset(
     currency: str,
     *,
+    broker: str = "UPBIT",
     balance: float = 1.0,
     locked: float = 0.0,
     avg_buy_price: float = 10_000.0,
@@ -18,7 +31,7 @@ def _asset(
     pnl_percentage: float = 0.0,
 ) -> AssetItem:
     return AssetItem(
-        broker="UPBIT",
+        broker=broker,
         currency=currency,
         balance=balance,
         locked=locked,
@@ -170,7 +183,7 @@ async def test_new_buy_risk_is_healthy_for_complete_portfolio_without_trigger(
 
     portfolio = _portfolio(
         _asset("KRW", balance=100_000.0, current_price=1.0),
-        _asset("BTC", pnl_percentage=3.0),
+        _asset("BTC", current_price=10_300.0),
     )
     monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
     monkeypatch.setattr(ai_executor, "PortfolioService", _portfolio_service(portfolio))
@@ -187,7 +200,7 @@ async def test_new_buy_risk_is_unhealthy_for_hard_threshold_trigger(monkeypatch)
     async def load_thresholds(_db: object) -> tuple[float, float]:
         return 10.0, -10.0
 
-    portfolio = _portfolio(_asset("BTC", pnl_percentage=12.0))
+    portfolio = _portfolio(_asset("BTC", current_price=11_500.0))
     monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
     monkeypatch.setattr(ai_executor, "PortfolioService", _portfolio_service(portfolio))
 
@@ -214,11 +227,19 @@ async def test_new_buy_risk_is_unhealthy_for_hard_threshold_trigger(monkeypatch)
             "INVALID_CURRENT_PRICE:BTC",
         ),
         (
-            _portfolio(_asset("BTC", avg_buy_price=0.0)),
+            _portfolio(_asset("BTC", balance=float("nan"))),
+            "INVALID_BALANCE:BTC",
+        ),
+        (
+            _portfolio(_asset("BTC", balance=-1.0)),
+            "INVALID_BALANCE:BTC",
+        ),
+        (
+            _portfolio(_asset("BTC", broker="PAPER", avg_buy_price=0.0)),
             "INVALID_AVG_BUY_PRICE:BTC",
         ),
         (
-            _portfolio(_asset("BTC", avg_buy_price=float("nan"))),
+            _portfolio(_asset("BTC", broker="PAPER", avg_buy_price=float("nan"))),
             "INVALID_AVG_BUY_PRICE:BTC",
         ),
     ],
@@ -239,6 +260,109 @@ async def test_new_buy_risk_is_unknown_for_incomplete_portfolio(
     assert result.status is ai_executor.RiskCheckStatus.UNKNOWN
     assert result.allows_new_buy is False
     assert expected_reason in result.reasons
+
+
+async def _evaluate(monkeypatch, portfolio: PortfolioSummary) -> ai_executor.RiskCheckResult:
+    async def load_thresholds(_db: object) -> tuple[float, float]:
+        return 10.0, -10.0
+
+    monkeypatch.setattr(ai_executor, "_load_hard_tp_sl_thresholds", load_thresholds)
+    monkeypatch.setattr(ai_executor, "PortfolioService", _portfolio_service(portfolio))
+    return await ai_executor.evaluate_new_buy_risk_health(object())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "item",
+    [
+        _asset("SOL", pnl_percentage=80.0),
+        _asset("DOGE", pnl_percentage=-50.0),
+        _asset("AIRDROP", avg_buy_price=0.0),
+        _asset("DELISTED", current_price=0.0),
+    ],
+)
+async def test_live_coin_not_bought_by_bot_does_not_affect_risk(monkeypatch, item) -> None:
+    result = await _evaluate(monkeypatch, _portfolio(_asset("BTC"), item))
+
+    assert result.status is ai_executor.RiskCheckStatus.HEALTHY
+    assert result.reasons == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_holding", [(1.0, 0.0), (1.0, float("nan"))])
+async def test_invalid_bot_average_price_is_unknown(monkeypatch, bot_holdings, bad_holding) -> None:
+    bot_holdings["KRW-BTC"] = bad_holding
+
+    result = await _evaluate(monkeypatch, _portfolio(_asset("BTC")))
+
+    assert result.status is ai_executor.RiskCheckStatus.UNKNOWN
+    assert result.reasons == ("INVALID_AVG_BUY_PRICE:BTC",)
+
+
+@pytest.mark.asyncio
+async def test_non_finite_bot_quantity_is_unknown(monkeypatch, bot_holdings) -> None:
+    bot_holdings["KRW-BTC"] = (float("nan"), 10_000.0)
+
+    result = await _evaluate(monkeypatch, _portfolio(_asset("BTC")))
+
+    assert result.status is ai_executor.RiskCheckStatus.UNKNOWN
+    assert result.reasons == ("INVALID_BALANCE:BTC",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("item", [_asset("BTC"), _asset("KRW", current_price=1.0)])
+async def test_bot_holdings_lookup_failure_is_unknown(monkeypatch, item) -> None:
+    async def fail_load(_db: object):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", fail_load)
+
+    result = await _evaluate(monkeypatch, _portfolio(item))
+
+    assert result.status is ai_executor.RiskCheckStatus.UNKNOWN
+    assert result.reasons == ("PORTFOLIO_ERROR:BOT_HOLDINGS_LOOKUP_FAILED",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("portfolio", "expected_account_qty"),
+    [
+        (_portfolio(_asset("KRW", current_price=1.0)), "0"),
+        (_portfolio(_asset("BTC", balance=0.4)), "0.4"),
+        (_portfolio(_asset("BTC", balance=0.4, locked=0.6)), None),
+    ],
+)
+async def test_bot_holding_missing_from_account_is_logged(
+    monkeypatch,
+    caplog,
+    portfolio: PortfolioSummary,
+    expected_account_qty: str | None,
+) -> None:
+    result = await _evaluate(monkeypatch, portfolio)
+
+    warnings = [r.getMessage() for r in caplog.records if "봇 보유 기록보다" in r.getMessage()]
+    assert result.status is ai_executor.RiskCheckStatus.HEALTHY
+    if expected_account_qty is None:
+        assert warnings == []
+    else:
+        assert len(warnings) == 1
+        assert f"symbol=KRW-BTC bot=1 account={expected_account_qty}" in warnings[0]
+
+
+@pytest.mark.asyncio
+async def test_paper_portfolio_does_not_read_live_bot_holdings(monkeypatch) -> None:
+    async def unexpected_load(_db: object):
+        raise AssertionError("paper 평가에서 live 보유 기록을 읽으면 안 됩니다.")
+
+    monkeypatch.setattr(ai_executor, "_load_live_bot_holdings", unexpected_load)
+
+    result = await _evaluate(
+        monkeypatch,
+        _portfolio(_asset("ETH", broker="PAPER", pnl_percentage=12.0)),
+    )
+
+    assert result.status is ai_executor.RiskCheckStatus.UNHEALTHY
+    assert result.affected_symbols == frozenset({"KRW-ETH"})
 
 
 @pytest.mark.asyncio
