@@ -163,6 +163,7 @@ class _FakeRepository:
         self.control = control
         self.rollout_enabled = True
         self.blocking_intent = False
+        self.active_liquidation = False
         self.submitting_intent = False
         self.submitting_intent_id: int | None = None
         self.submitting_exclusions: list[int | None] = []
@@ -202,6 +203,10 @@ class _FakeRepository:
         del db, kwargs
         self.blocking_include_prepared.append(include_prepared)
         return self.blocking_intent
+
+    async def has_active_liquidation_operation(self, db) -> bool:
+        del db
+        return self.active_liquidation
 
     async def has_submitting_intent(self, db, **kwargs) -> bool:
         del db
@@ -352,6 +357,30 @@ def test_arm_fails_closed_when_blocking_intent_exists() -> None:
     assert exc_info.value.error_code == "LIVE_ORDER_GATE_BLOCKED"
     assert repository.transition_calls == []
     assert repository.blocking_include_prepared == [False]
+
+
+def test_arm_is_rejected_while_liquidation_is_active() -> None:
+    repository = _FakeRepository(_control())
+    repository.active_liquidation = True
+    state_store = _FakeStateStore()
+    service, _ = _service(repository, state_store)
+    command = ArmLiveOrdersCommand(
+        request_id=uuid4(),
+        expected_generation=3,
+        expected_version=7,
+        reason_code="OPERATOR_ARMED",
+        reason_text="청산 진행 중 재무장을 시도합니다.",
+        source="REST",
+        actor_ref="rest-admin",
+        confirmation=ARM_CONFIRMATION,
+    )
+
+    with pytest.raises(LiveOrderControlPolicyError) as exc_info:
+        asyncio.run(service.arm(command))
+
+    assert exc_info.value.error_code == "ACTIVE_LIQUIDATION_EXISTS"
+    assert repository.transition_calls == []
+    assert state_store.bot_active is True
 
 
 def test_stop_revokes_scoped_liquidation_and_blocks_without_stale_cas() -> None:

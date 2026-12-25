@@ -844,6 +844,12 @@ class LiveOrderControlService:
                 "trading_mode=live일 때만 실주문을 재무장할 수 있습니다.",
                 error_code="LIVE_ORDER_GATE_BLOCKED",
             )
+        # Gate pointer가 없는 준비·취소 단계 청산도 막는다. 봇 시작은 막지 않는다.
+        if await self._repository.has_active_liquidation_operation(db):
+            raise LiveOrderControlPolicyError(
+                "미종결 또는 활성 권한 청산 operation이 있어 실주문을 재무장할 수 없습니다.",
+                error_code="ACTIVE_LIQUIDATION_EXISTS",
+            )
         if await self._repository.has_blocking_intent(db, include_prepared=False):
             raise LiveOrderControlPolicyError(
                 "미해결 주문 intent가 있어 실주문을 재무장할 수 없습니다.",

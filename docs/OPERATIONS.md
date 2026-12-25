@@ -414,7 +414,9 @@ paper 전환은 `POST /api/bot/trading-mode/paper`에 UUID v4 `Idempotency-Key`,
 2. 분석 런타임까지 멈추려면 `POST /api/bot/stop`을 사용합니다. Slack/Telegram `/stop`도 같은
    `LiveOrderControlService`를 거칩니다.
 3. 재무장 전에 런타임 RUNNING, `trading_mode=live`, rollout ON, blocking intent 없음, 활성 청산 없음을
-   확인합니다.
+   확인합니다. 미종결 청산 operation이 있으면 준비·취소 단계여도 재무장은
+   `409 ACTIVE_LIQUIDATION_EXISTS`로 거부됩니다. 관리자용 청산 중단 API는 없으므로 operation이
+   종결될 때까지 재무장할 수 없습니다.
 4. `POST /api/bot/order-gate/arm`에 현재 `expected_generation`, `expected_version`, UUID v4
    `Idempotency-Key`, 10자 이상 사유, 정확한 확인 문구 `ENABLE_LIVE_ORDERS`를 보냅니다.
 5. stale generation/version, 같은 키의 다른 payload, 이후 정지로 supersede된 과거 요청은 `409`이며
