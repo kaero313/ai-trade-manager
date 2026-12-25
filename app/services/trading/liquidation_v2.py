@@ -569,6 +569,8 @@ class LiquidationV2CoordinatorMixin:
                 delete_error = exc
                 if _is_auth_failure(exc):
                     await self._trip_auth_failure(operation.id, exc)
+            delete_auth_failed = delete_error is not None and _is_auth_failure(delete_error)
+            lookup_auth_error: UpbitAPIError | None = None
 
             resolutions = await asyncio.gather(
                 *(
@@ -590,18 +592,23 @@ class LiquidationV2CoordinatorMixin:
                     expected_version=row.version,
                 )
                 if resolution[0] == "AUTH_FAILED":
-                    delete_error = delete_error or UpbitAPIError(
+                    lookup_auth_error = lookup_auth_error or UpbitAPIError(
                         401,
                         resolution[4] or "Upbit 인증 오류",
                         error_name=resolution[3],
                     )
-            if delete_error is not None and _is_auth_failure(delete_error):
+                    delete_error = delete_error or lookup_auth_error
+            # 조회의 인증 실패는 DELETE가 timeout 같은 다른 오류로 끝났어도 묻히지 않게 따로 본다.
+            auth_error = delete_error if delete_auth_failed else lookup_auth_error
+            if auth_error is not None:
+                if not delete_auth_failed:
+                    await self._trip_auth_failure(operation.id, auth_error)
                 await self._terminate_operation(
                     operation.id,
                     status="FAILED",
                     verification_status="ERROR",
-                    error_code=_safe_error(delete_error)[0],
-                    error_message=_safe_error(delete_error)[1],
+                    error_code=_safe_error(auth_error)[0],
+                    error_message=_safe_error(auth_error)[1],
                 )
                 return False
             return True
