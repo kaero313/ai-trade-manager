@@ -19,10 +19,11 @@ backend는 단일 인스턴스로 운영합니다. 여러 개를 동시에 띄�
 1. Docker, Docker Compose, Tailscale, 방화벽 도구를 설치합니다.
 2. 예제 환경 파일을 복사하고 실제 비밀값을 채웁니다.
 3. 웹 UI용 기본 인증 계정, 관리 API 토큰, 별도의 관리자 재인증 서명 secret과 요청 제한 subject secret을 설정합니다. Telegram을 사용한다면 bot token, 허용 chat ID, 허용 user ID도 모두 설정합니다.
+   `ADMIN_BASIC_AUTH_HASH`는 `ADMIN_BASIC_AUTH_HASH='$2a$14$...'`처럼 작은따옴표로 감쌉니다. 따옴표가 없으면 Compose가 `$` 뒤를 변수로 치환해 해시가 깨지고 로그인이 항상 실패합니다.
 4. 컨테이너를 시작합니다. 로컬·개발 Compose는 `migrate` one-shot 서비스가 `alembic upgrade head`를
    성공적으로 완료한 뒤에만 backend를 시작하므로 마이그레이션을 수동으로 먼저 적용할 필요가 없습니다.
    `migrate`가 실패하면 backend는 시작되지 않습니다.
-5. 공개 `GET /api/health`를 사용하는 backend 헬스체크로 web, backend, PostgreSQL, OpenSearch 상태를 확인합니다.
+5. `bash ops/scripts/healthcheck.sh`로 web, backend, PostgreSQL, OpenSearch 상태를 확인합니다. web은 자격 증명 없이 `401`이 오는지를 봅니다.
 6. `paper + inactive + BLOCK_ALL`, `live_order_v2_enabled=false` 상태에서 거래 모드·주문 원장·reconciliation 상태 API를 먼저 확인합니다.
 7. 실주문 제출용 DB 연결이 direct connection 또는 session pooling인지 확인합니다. transaction pooling 방식의 PgBouncer는 사용하지 않습니다.
 
@@ -302,10 +303,27 @@ AI 분석 로그 저장과 주문 평가는 하나의 cycle identity로 연결�
 신규 BUY는 같은 cycle에서 확정한 리스크 상태를 추가로 요구합니다. 하드 TP/SL 설정이 유효하고
 포트폴리오 가격·평균 매입가·손익이 완전하며 임계값을 넘지 않은 `HEALTHY`, 또는 유효한 `0/0`
 설정으로 명시적으로 비활성화된 `DISABLED`에서만 진행합니다. 설정 파싱 실패·NaN·범위 이탈,
-portfolio error/stale, 양수 보유 자산의 가격 또는 평균 매입가 누락은 `UNKNOWN`, 임계값 도달은
+portfolio error/stale, 평가 대상 자산의 가격 또는 평균 매입가 누락은 `UNKNOWN`, 임계값 도달은
 `UNHEALTHY`입니다. `UNKNOWN/UNHEALTHY` 및 상태 누락은 신규 BUY만 차단합니다. 기존 SELL,
 emergency liquidation, reconciliation은 계속 가능하지만 모두 기존 중앙 주문 서비스와 Gate를
 통과하므로 STOP이나 `BLOCK_ALL/EXIT_ONLY`를 우회하지 않습니다.
+
+live 하드 TP/SL과 AI SELL은 봇이 산 수량만 매도합니다. AI SELL의 추천 비중도 계좌 수량이 아니라 봇이 산
+수량에 적용합니다. 직접 산 코인과 에어드랍은 매도하지 않고 신규 BUY의 위험 판정에도 넣지 않습니다.
+운영할 때는 다음을 알고 있어야 합니다.
+
+- 실거래로 전환하기 전에 live 보유 기록(`positions`의 `is_paper=false`, `status='open'`)과 업비트 잔고를
+  한 번 대조합니다. 기록에서 빠진 봇 코인은 봇이 팔지 못하고, 기록이 실제보다 많으면 직접 산 코인이 그만큼
+  팔릴 수 있습니다. 새로 만든 DB는 기록이 비어 있으므로 해당이 없습니다. 이후에는
+  `봇 보유 기록보다 실계좌 수량이 적어` 경고 로그가 나오면 다시 대조합니다.
+- 익절·손절 비율은 업비트 앱의 평균 매수가가 아니라 봇의 평균 매입가로 계산합니다. 같은 코인을 직접도
+  샀다면 앱에 보이는 수익률과 다를 수 있습니다.
+- 업비트는 누가 산 코인인지 구분하지 않습니다. 봇이 산 코인을 앱에서 직접 팔아도 봇의 보유 기록은
+  줄지 않으므로, 이후 같은 코인을 직접 사면 남은 기록 수량까지 봇 보유분으로 봅니다. 봇이 거래하는
+  종목은 직접 사고팔지 않는 것이 안전합니다.
+- 봇 보유분의 매도 금액이 5,000원 미만이면 팔 수 없습니다. 이런 잔량이 익절·손절 기준을 넘으면 가격이
+  돌아올 때까지 신규 BUY가 막힙니다. `UNHEALTHY`가 계속되면 봇이 거래하는 종목의 소액 잔량을 확인합니다.
+- 전량청산은 이 제한 없이 계좌 전체를 팝니다. 직접 산 코인도 포함됩니다.
 
 live BUY 2차 검증은 증액 권한이 없습니다. 최종 주문 비중은 1차 분석 비중, 2차 검증 비중,
 `ai_max_buy_weight_pct` 중 최솟값입니다. precheck 로그에 1차보다 큰 원본 값이 남을 수 있지만 실제

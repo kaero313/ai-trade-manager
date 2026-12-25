@@ -21,6 +21,9 @@
   `HEALTHY`, 임계값 도달이면 `UNHEALTHY`입니다.
 - 설정 조회·파싱·범위·유한성 실패, portfolio error/stale, 양수 non-KRW 보유 자산의 잔고·현재가·
   평균 매입가·손익 불확실성은 `UNKNOWN`입니다.
+  - 2026-12-25 변경: live에서는 봇이 산 수량만 평가합니다. 봇 보유 기록에 없는 자산은 잔고·가격·원가가
+    불확실해도 상태에 영향을 주지 않습니다. 보유 기록 조회 실패와, 계좌에 있는 코인의 비정상 기록
+    (수량·평균 매입가)은 `UNKNOWN`입니다. 검토 기록: [2026-12-25](../reviews/2026-12-25-hard-risk-bot-holdings-review.md)
 - scheduler는 하드 리스크 결과 또는 예외를 하나의 값으로 고정해 모든 종목 executor 호출에
   전달합니다. 수동 BUY는 주문 부작용이 없는 `evaluate_new_buy_risk_health()`를 사용합니다.
 - executor는 BUY일 때만 상태를 요구하며, 누락·`UNKNOWN`·`UNHEALTHY`이면 포트폴리오, Entry Gate,

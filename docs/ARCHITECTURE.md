@@ -221,6 +221,18 @@ Cycle은 Gate와 무관하게 기존 모의매매를 수행하고, live 수동 A
 재조회, Entry Gate, BUY precheck, 주문 제출 전에 BUY만 중단합니다. 기존 SELL, 하드 리스크 매도,
 비상청산, reconciliation과 `ARMED/EXIT_ONLY/BLOCK_ALL` 판정은 이 BUY 전용 veto와 분리됩니다.
 
+live 하드 TP/SL과 AI SELL의 대상은 봇이 산 수량뿐입니다. 주문 체결 projection만 기록하는
+`Position(is_paper=false)`의 수량과 실계좌의 매도 가능 수량 중 작은 값까지만 매도합니다. 이 기록에 없는
+코인(직접 매수, 에어드랍)은 매도하지 않고 위험 상태에도 넣지 않습니다. 잔고를 paper로 읽은 뒤 거래 모드가
+live로 바뀌었으면 매도하지 않습니다.
+
+- 하드 TP/SL: 손익률을 봇의 평균 매입가로 계산합니다. 기록 조회가 실패하면 매도 없이 `UNKNOWN`입니다.
+  계좌에 있는 코인의 기록이 비정상(수량이 음수·비유한, 평균 매입가가 0 이하·비유한)이면 그 코인은
+  매도하지 않고 `UNKNOWN`입니다.
+- AI SELL: 좁힌 수량에 추천 비중을 곱합니다. 기록 조회가 실패하거나 기록의 수량이 비정상이면 주문하지
+  않습니다. 매입가는 쓰지 않습니다.
+- 전량청산: 계좌 전체를 대상으로 하므로 이 제한이 없습니다.
+
 live BUY의 2차 LLM precheck는 veto/reduce-only 계층입니다. 원본 precheck 응답과 로그는 감사용으로
 보존하지만 주문 sizing은 `min(primary weight, precheck weight, system hard cap)`만 사용합니다.
 precheck가 더 큰 비중을 반환해도 primary보다 주문을 늘릴 수 없고, 계산된 live 목표 예산이 Upbit
