@@ -198,6 +198,8 @@ class LiquidationRepository:
                     attempt_count=0,
                     reconcile_attempt_count=0,
                     version=1,
+                    # claim이 앱 시계로 비교하므로 DB now() 기본값 대신 같은 시계로 기록한다.
+                    next_retry_at=now,
                     last_error_code=row.get("last_error_code"),
                     last_error_message=(
                         str(row["last_error_message"])[:2000]
