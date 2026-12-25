@@ -155,6 +155,21 @@ def test_local_compose_backend_healthcheck_uses_public_health_endpoint() -> None
     assert "http://127.0.0.1:8000/openapi.json" not in compose_text
 
 
+def test_operator_healthcheck_expects_basic_auth_and_enabled_endpoint() -> None:
+    script = (PROJECT_ROOT / "ops/scripts/healthcheck.sh").read_text(encoding="utf-8")
+
+    assert 'if [[ "$web_status" != "401" ]]' in script
+    assert "http://127.0.0.1:8000/api/health/ready" in script
+    assert "openapi.json" not in script
+
+
+def test_local_env_example_quotes_basic_auth_hash() -> None:
+    example = (PROJECT_ROOT / ".env.local.example").read_text(encoding="utf-8")
+
+    # bcrypt 해시의 $를 Compose가 변수로 치환하지 않게 작은따옴표 자리를 미리 둔다.
+    assert "\nADMIN_BASIC_AUTH_HASH=''\n" in example
+
+
 def test_native_development_backend_binds_to_loopback_only() -> None:
     script = (PROJECT_ROOT / "start_dev.bat").read_text(encoding="utf-8")
 
