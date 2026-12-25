@@ -2050,7 +2050,7 @@ function AiRuntimeSettingsPanel() {
                   <span>하드 익절 기준 (%)</span>
                   <InfoTooltip
                     title="하드 익절 기준"
-                    content="이 값 이상 수익이 난 포지션은 AI 판단을 기다리지 않고 즉시 전량 시장가 매도로 정리합니다. 0이면 비활성화됩니다."
+                    content="이 값 이상 수익이 난 포지션은 AI 판단을 기다리지 않고 시장가 매도로 정리합니다. 실거래에서는 봇이 산 것으로 기록된 수량만 팝니다. 0이면 비활성화됩니다."
                   />
                 </span>
                 <input
@@ -2070,7 +2070,7 @@ function AiRuntimeSettingsPanel() {
                   <span>하드 손절 기준 (%)</span>
                   <InfoTooltip
                     title="하드 손절 기준"
-                    content="손실률이 이 값 이하로 내려가면 AI 판단을 기다리지 않고 전량 시장가 매도합니다. 0이면 비활성화됩니다."
+                    content="손실률이 이 값 이하로 내려가면 AI 판단을 기다리지 않고 시장가 매도합니다. 실거래에서는 봇이 산 것으로 기록된 수량만 팝니다. 0이면 비활성화됩니다."
                   />
                 </span>
                 <input
